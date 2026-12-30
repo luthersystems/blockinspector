@@ -233,7 +233,7 @@ event `luther`, whose payload is a JSON object of strings with one entry
 | Field | From |
 |---|---|
 | `body` | `public` when the raise wrote the request id in public state, `private` (and `collection`) when it wrote a private key whose hash is the request id's. Empty when the event named another key. The body itself is not shown |
-| `has_callback` | The raise wrote `luther:cr:RID` in collection `private` (a handler is registered) |
+| `has_callback` | The raise wrote `luther:cr:RID` in collection `connectorhub`, or in `private` on an older substrate (a handler is registered) |
 | `reply`, `latency_ms` | The later valid `$ch_callback` transaction that deleted or purged `luther:cr:RID`: it handed the reply to the handler |
 | `dropped` | A later valid transaction of another method that purged `luther:cr:RID`, such as a DefFlow timeout, cancel or retry: no reply was handled |
 | `flow` | The DefFlow run whose header listed the request id in `rids` (a flow with a public store). A header drops its rids when the run stops waiting, so the explorer keeps the last run seen |
