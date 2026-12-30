@@ -17,11 +17,15 @@ import (
 // event is the entry "luther:ev:N" (N counts from 0 in the transaction),
 // whose value is the JSON {"rid": REQUEST ID}. The raise also writes:
 //
-//   - the request body at the event's key (the request id unless the event
-//     names another key), in collection pdc ("private" by default), or in
-//     public state when the event has no pdc;
-//   - with a handler, the callback state at luther:cr:RID in collection
-//     "private".
+//   - the request body at the request id, in collection
+//     "connectorhub";
+//   - with a handler, the callback state at luther:cr:RID in the same
+//     collection.
+//
+// Before that collection existed (luthersystems/substrate#1288), the callback
+// state was in "private", and the event chose the key and the collection of the
+// body, or public state. A channel keeps the blocks of both releases, so the
+// explorer reads both.
 //
 // The $ch_callback transaction that hands the reply to the handler purges
 // luther:cr:RID. So does DefFlow when a run leaves its await-connector
@@ -37,10 +41,15 @@ const (
 	connectorEventName   = "luther"
 	connectorEventPrefix = "luther:ev:"
 	connectorCallbackKey = "luther:cr:"
-	connectorCollection  = "private"
 	// connectorReplyMethod is the endpoint that hands replies to handlers.
 	connectorReplyMethod = "$ch_callback"
 )
+
+// isConnectorCollection reports whether a callback state can be in collection
+// name: the connector's own, or the one of a substrate from before it.
+func isConnectorCollection(name string) bool {
+	return name == "connectorhub" || name == "private"
+}
 
 // ConnectorRequest is one connector event and what the ledger shows of it.
 type ConnectorRequest struct {
@@ -144,7 +153,7 @@ func (ix *Index) applyConnector(tx *Transaction) {
 	// Closes first: a transaction's own callback writes are its raise.
 	for _, ns := range tx.RWSets {
 		for _, w := range ns.PrivateWrites {
-			if (!w.IsDelete && !w.IsPurge) || w.Collection != connectorCollection {
+			if (!w.IsDelete && !w.IsPurge) || !isConnectorCollection(w.Collection) {
 				continue
 			}
 			k := stateKey{namespace: ns.Namespace, key: w.KeyHash}
@@ -198,7 +207,7 @@ func (ix *Index) applyConnector(tx *Transaction) {
 				switch {
 				case w.KeyHash == bodyHash && r.Body == "":
 					r.Body, r.Collection = "private", w.Collection
-				case w.KeyHash == cbHash && w.Collection == connectorCollection:
+				case w.KeyHash == cbHash && isConnectorCollection(w.Collection):
 					r.HasCallback = true
 				}
 			}

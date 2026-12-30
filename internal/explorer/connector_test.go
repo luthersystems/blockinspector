@@ -16,7 +16,7 @@ import (
 // The values below copy what substrate writes when it raises a connector
 // event (libframework/connectorevents.go): the event metadata entry
 // luther:ev:N with {"rid": ...}, the body at the request id in a
-// collection, and the callback state at luther:cr:RID in "private", which
+// collection, and the callback state at luther:cr:RID in "connectorhub", which
 // $ch_callback purges on a reply and DefFlow purges when a run stops
 // waiting (libflow/runtime.go dropRequest).
 const (
@@ -52,7 +52,11 @@ func eventMeta(t *testing.T, rids ...string) string {
 	return string(b)
 }
 
-func connectorTestIndex(t *testing.T) *Index {
+func connectorTestIndex(t *testing.T) *Index { return connectorTestIndexIn(t, "connectorhub") }
+
+// connectorTestIndexIn is connectorTestIndex with the callback states in
+// callbacks: "private" is where an older substrate kept them.
+func connectorTestIndexIn(t *testing.T, callbacks string) *Index {
 	t.Helper()
 	ix := NewIndex("luther")
 	blocks := [][]testTx{
@@ -61,7 +65,7 @@ func connectorTestIndex(t *testing.T) *Index {
 			{id: "tx-raise", request: call("order_start"), code: fabricpeer.TxValidationCode_VALID,
 				event: eventMeta(t, ridReplied, ridOpen),
 				private: []*rwset.CollectionHashedReadWriteSet{
-					collection(t, "private",
+					collection(t, callbacks,
 						hashedWrite(ridReplied, false, false),
 						hashedWrite(connectorCallbackKey+ridReplied, false, false),
 						hashedWrite(connectorCallbackKey+ridOpen, false, false)),
@@ -72,20 +76,20 @@ func connectorTestIndex(t *testing.T) *Index {
 				writes: []*kvrwset.KVWrite{write(ridNoCB, `{"to":"someone@example.com"}`)}},
 			{id: "tx-raise3", request: call("charge"), code: fabricpeer.TxValidationCode_VALID,
 				event:   eventMeta(t, ridDropped),
-				private: []*rwset.CollectionHashedReadWriteSet{collection(t, "private", hashedWrite(connectorCallbackKey+ridDropped, false, false))}},
+				private: []*rwset.CollectionHashedReadWriteSet{collection(t, callbacks, hashedWrite(connectorCallbackKey+ridDropped, false, false))}},
 			// A refused transaction raises nothing.
 			{id: "tx-bad", request: call("order_start"), code: fabricpeer.TxValidationCode_MVCC_READ_CONFLICT,
 				event: eventMeta(t, "55555555-5555-4555-8555-555555555555")},
 		},
 		{
 			{id: "tx-reply", request: call("$ch_callback"), code: fabricpeer.TxValidationCode_VALID,
-				private: []*rwset.CollectionHashedReadWriteSet{collection(t, "private", hashedWrite(connectorCallbackKey+ridReplied, true, true))}},
+				private: []*rwset.CollectionHashedReadWriteSet{collection(t, callbacks, hashedWrite(connectorCallbackKey+ridReplied, true, true))}},
 			// A DefFlow timeout purges the callback state without a reply.
 			{id: "tx-timeout", request: call("order_tick"), code: fabricpeer.TxValidationCode_VALID,
-				private: []*rwset.CollectionHashedReadWriteSet{collection(t, "private", hashedWrite(connectorCallbackKey+ridDropped, true, false))}},
+				private: []*rwset.CollectionHashedReadWriteSet{collection(t, callbacks, hashedWrite(connectorCallbackKey+ridDropped, true, false))}},
 			// A refused reply does not answer the request.
 			{id: "tx-reply-bad", request: call("$ch_callback"), code: fabricpeer.TxValidationCode_MVCC_READ_CONFLICT,
-				private: []*rwset.CollectionHashedReadWriteSet{collection(t, "private", hashedWrite(connectorCallbackKey+ridOpen, true, true))}},
+				private: []*rwset.CollectionHashedReadWriteSet{collection(t, callbacks, hashedWrite(connectorCallbackKey+ridOpen, true, true))}},
 		},
 	}
 	for i, txs := range blocks {
@@ -95,7 +99,13 @@ func connectorTestIndex(t *testing.T) *Index {
 }
 
 func TestConnectorRequests(t *testing.T) {
-	ix := connectorTestIndex(t)
+	for _, c := range []string{"connectorhub", "private"} {
+		t.Run(c, func(t *testing.T) { testConnectorRequests(t, c) })
+	}
+}
+
+func testConnectorRequests(t *testing.T, callbacks string) {
+	ix := connectorTestIndexIn(t, callbacks)
 	all, sum := ix.ConnectorRequests(ConnectorFilter{})
 	require.Len(t, all, 4)
 	require.Equal(t, ConnectorSummary{OldestOpen: sum.OldestOpen, Requests: 4, Open: 1, Replied: 1, Dropped: 1, NoCallback: 1}, sum)
@@ -107,7 +117,7 @@ func TestConnectorRequests(t *testing.T) {
 	require.Equal(t, "tx-raise", r.Raised.TxID)
 	require.Equal(t, 0, r.Event)
 	require.Equal(t, "private", r.Body)
-	require.Equal(t, "private", r.Collection)
+	require.Equal(t, callbacks, r.Collection)
 	require.True(t, r.HasCallback)
 	require.NotNil(t, r.Reply)
 	require.Equal(t, "tx-reply", r.Reply.TxID)
@@ -161,7 +171,7 @@ func TestConnectorReusedRID(t *testing.T) {
 	// A reused seed raises ridReplied again, with a handler.
 	require.NoError(t, ix.Add(testBlock(t, 3, testTx{id: "tx-again", request: call("order_start"), code: fabricpeer.TxValidationCode_VALID,
 		event:   eventMeta(t, ridReplied),
-		private: []*rwset.CollectionHashedReadWriteSet{collection(t, "private", hashedWrite(connectorCallbackKey+ridReplied, false, false))}})))
+		private: []*rwset.CollectionHashedReadWriteSet{collection(t, "connectorhub", hashedWrite(connectorCallbackKey+ridReplied, false, false))}})))
 	all, sum := ix.ConnectorRequests(ConnectorFilter{})
 	require.Len(t, all, 5)
 	require.Equal(t, 2, sum.Open)
